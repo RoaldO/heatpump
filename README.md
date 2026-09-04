@@ -1,60 +1,52 @@
-myheatpump_ad
-=============
+# heatpump
 
-myheatpump integration in appdaemon. Home assistant wrapper for myheatpump.com
+Home Assistant integration for the ES heat pump. Two approaches — one working,
+one abandoned.
 
-**THIS SOLUTION IS ABSOLUTELY WITHOUT WARRANTY!**
+## `appdaemon/` — the working solution
 
-**USE AT YOUR OWN RISK!**
+An [AppDaemon](https://appdaemon.readthedocs.io/) app that wraps
+[myheatpump.com](https://www.myheatpump.com) (the vendor cloud dashboard):
+scrapes its session, reads real-time sensor data, and writes setpoints back
+through its config form. Configured entirely via `apps.yaml` — see
+[`appdaemon/README`](#appdaemon) below.
 
-caveat
-------
-Since it is a very generic platform and every heat pump installation is unique,
-it requires quite a bit of configuration, and it also requires logging into the
-website with your web browser to intercept and investigate the http calls being
-made.
+Files: `appdaemon/myheatpump.py`, `appdaemon/time_predictor.py`.
 
-**Don't say I didn't warn**
+> **No warranty. Use at your own risk.** Every heat-pump install is unique and
+> this needs real configuration work (intercepting the site's HTTP calls in your
+> browser to find parameter names, `mn`, `devid`, `session_url`).
 
-Installation
-------------
-1. Install AppDaemon following the official guides
-2. Copy the file `myheatpump.py` to the `apps` folder in your AppDeamon
-   environment. There should already by a `hello.py` in that folder by default.
-3. In this same folder is a file called `apps.yaml` that needs to be edited.
-   Add a section as described in the section _Configuration_.
+### AppDaemon setup
 
-Configuration
--------------
-The app needs to be configured by adding the following configuration to the 
-`apps.yaml` file:
-```yaml
-myheatpump:
-  module: myheatpump
-  class: MyHeatPump
-```
-(Watch out, no extra whitespaces before `myheatpump`)
+1. Install AppDaemon per the official guide.
+2. Copy `appdaemon/myheatpump.py` into your AppDaemon `apps/` folder.
+3. Add to `apps.yaml`:
 
-as siblings of the `module` and `class` parameters you also need the following 
-parameters:
+   ```yaml
+   myheatpump:
+     module: myheatpump
+     class: MyHeatPump
+     username: <myheatpump.com username>
+     password: <myheatpump.com password>
+     session_url: <URL that sets the JSESSIONID cookie on login>
+     mn: <installation site id>
+     devid: <device id within the site>
+     sensors:
+       sensor.your_entity_id:
+         parameter: par24          # the site's sensor key
+         unit_of_measurement: "°C"
+         # value_mapping: {0: "off", 1: "on"}   # optional
+   ```
 
-`username`: this of course the username you use to connect to myheatpump.com
-`password`: and of course this is the password to connect
-`session_url`: when you log in to the website and follow the network traffic, 
-  you'll see that there is a call that returns a cookie with name `JSESSIONID`.
-  The url that returned this cookie is the `session_url` to fill in.
-`mn`: I think this is the id of the installation site, and you can also find 
-  this value using the network tab in your webbrowser.
-`devid`: this is probably the device id within the installtaion site. This value
-  can also be found using the developer tools of your web browser.
-`sensors`: is a dict like configuration of, where the key is the entity_id to 
-  use. The value of each item is also a dict like with the keys `parameter` and 
-  `unit_of_measurement`. The value of `parameter` is the name of a sensor value
-  that the website returns. Expect it to be something like `par24`. The 
-  `unit_of_measurement` is that value of the `unit_of_measurement` attribute of
-  the sensor. This is probably something like `°C`, `°F`. The field 
-  `value_mapping` is used to convert `0` and `1` to `on` and `off`, where `0`
-  and `1` are the keys and `on` and `off` their respective values.
+   `session_url`, `mn`, `devid` and the `parameter` keys are all found by
+   watching the network tab while logged in to myheatpump.com. Multiple sensors
+   are fine; `triggers:` (same shape) writes values back.
 
-Note: You can have multiple sensors and their `unit_of_measurement` is not limited to
-the 2 values I described. Use anything you need here.
+## `hass-component/` — abandoned native integration
+
+An earlier attempt at a proper HA custom component talking to the ES cloud API
+directly (`custom_components/es/`, domain `es`, config flow, climate entity).
+**Never got working** ("fails to start", last touched April 2025). Kept for
+reference if the native route is ever revisited. GPL-3.0 (its own `LICENSE`),
+unlike the MIT AppDaemon code.
