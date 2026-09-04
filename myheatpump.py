@@ -2,14 +2,21 @@ import appdaemon.plugins.hass.hassapi as hass
 from datetime import datetime, timedelta
 import requests
 import base64
+from bs4 import BeautifulSoup
 
 
 _SENSOR_FIELDS_TO_COPY = (
     'device_class',
+    'editable',
     'friendly_name',
+    'icon',
+    'max',
+    'min',
+    'mode',
     'state_class',
-    'unit_of_measurement',
     'state_color',
+    'step',
+    'unit_of_measurement',
 )
 _SENSOR_FIELDS_TO_MAP = {
     'icon_mapping': 'icon',
@@ -37,26 +44,65 @@ class MyHeatPump(hass.Hass):
         )
 
         self._register_triggers()
+        self.run_in(self.hass_cb, 10)
         self.log("started")
+
+    def hass_cb(self, *args, **kwargs):
+        current_config = self._refresh_config_values()
+        self._send_values_to_inputs(current_config)
+        self.log("config paramers are initialized now")
 
     def _register_triggers(self):
         for entity_name in self.args['triggers']:
             self.listen_state(self.state_changed_event, entity_name)
 
     def state_changed_event(self, entity, attribute, old, new, kwargs):
+        current_config = self._refresh_config_values()
+
         entity_config = self.args['triggers'][entity]
         parameter = entity_config['parameter']
+        this_config = current_config[parameter]
+
+        if float(new) == float(this_config['value']):
+            self.log('the value did not change ... exiting')
+            return
+        this_config['value'] = new
+
         if old is None:
             return  # i think we're still initializing
         if 'value_mapping' in entity_config:
             value_mapping = entity_config['value_mapping']
             value = value_mapping[new]
         else:
-            value = new
+            value = int(float(new))
         self._post_a_value(parameter, value)
 
+        self._send_values_to_inputs(current_config)
+
+    def _refresh_config_values(self):
+        if not self._session:
+            self._start_session()
+        response = self._session.get(
+            "https://www.myheatpump.com/a/amt/setdata/form"
+            f"?mn={self._mn}"
+            f"&devid={self._devid}"
+        )
+        soup = BeautifulSoup(response.text, "html.parser")
+        return {
+            input_element['name']: {
+                "max": input_element['max'],
+                "min": input_element['min'],
+                "value": input_element['value'],
+                "type": [
+                    clazz
+                    for clazz in input_element['class']
+                    if clazz not in ['form-control', 'required']
+                ][0],
+            }
+            for input_element in soup.select("div.form-group input")
+        }
+
     def _post_a_value(self, parameter, value):
-        self.log(f'{parameter}={value!r}')
         if not self._session:
             self._start_session()
         response = self._session.post(
@@ -122,6 +168,20 @@ class MyHeatPump(hass.Hass):
     def _fetch_data(self):
         response = self._session.post("https://www.myheatpump.com/a/amt/realdata/get", {"mn":self._mn, "devid":self._devid})
         return response.json()
+
+    def _send_values_to_inputs(self, current_config):
+        self.log(f"_send_values_to_inputs: {current_config}")
+        for device_id, device_configuration in self.args['triggers'].items():
+            parameters_name = device_configuration['parameter']
+            if parameters_name in current_config:
+                value = current_config[parameters_name]['value']
+
+                attributes = {
+                    field_name: device_configuration[field_name]
+                    for field_name in _SENSOR_FIELDS_TO_COPY
+                    if field_name in device_configuration
+                }
+                self.set_state(device_id, state=value, attributes=attributes)
 
     def _send_values_to_sensors(self, data):
         self.log(f"_send_values_to_sensors: {data}")
